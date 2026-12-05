@@ -11,32 +11,6 @@
 # Assumes: package.json has a "copy:www" script (and an "icons" script, used only
 # when resources/icon.png exists), and package-lock.json is committed.
 # android/ is generated on every run and is never committed.
-#
-# BUILD_GRADLE_SNIPPET - what the "Add release signing config" step inserts into
-# android/app/build.gradle (marker-based, idempotent, done by a Node script):
-#
-#   cat <<'GRADLE'
-#   // bumation-signing-config            <- inserted above the `android {` block
-#   def keystorePropertiesFile = rootProject.file("keystore.properties")
-#   def keystoreProperties = new Properties()
-#   keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-#
-#   android {
-#       signingConfigs {                  <- inserted as the first thing inside `android {`
-#           release {
-#               storeFile file(keystoreProperties['storeFile'])
-#               storePassword keystoreProperties['storePassword']
-#               keyAlias keystoreProperties['keyAlias']
-#               keyPassword keystoreProperties['keyPassword']
-#           }
-#       }
-#       buildTypes {
-#           release {
-#               signingConfig signingConfigs.release   <- inserted as first line of `release {`
-#   GRADLE
-#
-# The Gradle caches are restored AFTER `cap add android` so that the cache key can
-# hash the generated gradle files (they do not exist before that step).
 
 name: Build APK
 
@@ -84,8 +58,20 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK and accept licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       # --legacy-peer-deps: @capacitor-community/keep-awake declares a peer on @capacitor/core >=7,
       # while the project uses @capacitor/core 6.x. The flag skips peer resolution (avoids ERESOLVE).
@@ -321,3 +307,4 @@ jobs:
       - name: Clean up keystore and signing properties
         if: always()
         run: rm -f android/app/bumation.keystore android/keystore.properties
+        
